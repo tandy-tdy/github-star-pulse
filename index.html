@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitHub Star Race — 2018–2026 开源项目动态竞速榜</title>
+  <meta name="description" content="交互式 GitHub Star 历史动态条形图竞赛（Bar Chart Race）：覆盖全站 Top 100 与 8 大主流编程语言 Top 50，支持累计总榜、月新增 Star 竞速、纯代码过滤与 8 年轨迹回放，每周自动更新。" />
+  <meta property="og:title" content="GitHub Star Race — 开源项目 8 年动态竞速榜" />
+  <meta property="og:description" content="从前端黄金时代到 AI Agent 井喷：可交互回放 2018 至今 GitHub Top 100 与 8 大语言的累计总榜与月新增飙升榜。" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Crect x='6' y='7' width='20' height='4.5' rx='2' fill='%23fff'/%3E%3Crect x='6' y='14' width='15' height='4.5' rx='2' fill='%2393c5fd'/%3E%3Crect x='6' y='21' width='10' height='4.5' rx='2' fill='%23fde047'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="page">
+
+    <!-- Header -->
+    <header class="header">
+      <div class="header-main">
+        <div class="title-row">
+          <h1 class="title">GitHub Star 月度动态竞速</h1>
+          <span id="rangeBadge" class="badge tabular-nums">加载数据中…</span>
+        </div>
+        <p class="subtitle">
+          点击左侧仓库名 / ↗ 直达 GitHub · 点击彩色柱状条弹出项目速览与 8 年轨迹 · 空格播放/暂停 · ←/→ 逐月步进
+        </p>
+      </div>
+      <div class="kpi-group">
+        <button id="btnTheme" type="button" class="icon-btn" title="切换浅色/深色主题">🌓 主题</button>
+        <a href="https://github.com/tandy-tdy/github-star-race" target="_blank" rel="noopener noreferrer" class="icon-btn" title="查看本项目源码">GitHub ↗</a>
+        <div class="kpi-card">
+          <div class="kpi-label">当前月份</div>
+          <div id="kpiMonth" class="kpi-val tabular-nums">-</div>
+        </div>
+        <div class="kpi-card">
+          <div id="kpi2Label" class="kpi-label">当前榜总 Star</div>
+          <div id="kpi2Val" class="kpi-val tabular-nums">-</div>
+        </div>
+        <div class="kpi-card hide-sm">
+          <div id="kpi3Label" class="kpi-label">入榜门槛</div>
+          <div id="kpi3Val" class="kpi-val tabular-nums">-</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Controls Card -->
+    <section class="card controls-card">
+      <!-- Row 0: Mode Switch + Language Boards -->
+      <div class="ctrl-row ctrl-between ctrl-divider-bottom">
+        <div class="seg-group">
+          <button data-mode="total" class="seg-btn mode-btn" type="button">🏆 累计总 Star</button>
+          <button data-mode="gain" class="seg-btn mode-btn" type="button">🚀 月新增 Star 竞速</button>
+        </div>
+        <div id="boardTabs" class="scroll-strip"></div>
+      </div>
+
+      <!-- Row 1: Playback + Scrubber -->
+      <div class="ctrl-row">
+        <div class="btn-group">
+          <button id="btnPlay" type="button" class="btn-primary">
+            <span id="playIcon">❚❚</span>
+            <span id="playLabel">暂停</span>
+          </button>
+          <button id="btnPrev" type="button" class="btn-outline" title="上一个月 (←)">◀</button>
+          <button id="btnNext" type="button" class="btn-outline" title="下一个月 (→)">▶</button>
+          <button id="btnReset" type="button" class="btn-outline" title="回到起点重新播放">重置</button>
+        </div>
+
+        <div class="seg-group">
+          <button data-speed="0.5" class="seg-btn speed-btn" type="button">0.5x</button>
+          <button data-speed="1" class="seg-btn speed-btn" type="button">1x</button>
+          <button data-speed="2" class="seg-btn speed-btn" type="button">2x</button>
+          <button data-speed="4" class="seg-btn speed-btn" type="button">4x</button>
+        </div>
+
+        <div class="scrubber-wrap">
+          <span id="scrubStart" class="muted tabular-nums">2018.12</span>
+          <input id="scrubber" type="range" min="0" max="93" step="0.01" value="0" />
+          <span id="scrubEnd" class="muted tabular-nums">2026.12</span>
+        </div>
+      </div>
+
+      <!-- Row 2: View count, Code-only, Search, Milestones -->
+      <div class="ctrl-row ctrl-between ctrl-divider-top">
+        <div class="ctrl-row-inner">
+          <div class="seg-group">
+            <button data-topn="15" class="seg-btn topn-btn" type="button">Top 15</button>
+            <button data-topn="25" class="seg-btn topn-btn" type="button">Top 25</button>
+            <button data-topn="50" class="seg-btn topn-btn" type="button">Top 50</button>
+            <button data-topn="100" id="btnTop100" class="seg-btn topn-btn" type="button">全量 100</button>
+          </div>
+
+          <button id="btnCodeOnly" type="button" class="btn-outline">仅看纯软件/代码</button>
+
+          <div class="search-wrap">
+            <input id="searchInput" type="text" placeholder="搜索/追踪仓库（如 react, uv, ollama）" />
+            <button id="btnClearSearch" type="button" class="search-clear hidden" aria-label="清除搜索">✕</button>
+          </div>
+        </div>
+
+        <div id="milestonesBar" class="scroll-strip">
+          <span class="muted">关键节点:</span>
+        </div>
+      </div>
+
+      <!-- Row 3: Live Category Share Bar + Interactive Legend -->
+      <div class="ctrl-divider-top share-section">
+        <div class="ctrl-row ctrl-between">
+          <div id="legendBar" class="legend-bar"></div>
+          <span id="catShareHint" class="muted tabular-nums">当前榜单分类占比</span>
+        </div>
+        <div id="shareStrip" class="share-strip"></div>
+      </div>
+    </section>
+
+    <!-- Main Race Stage -->
+    <section class="card stage-card">
+      <div id="eventBanner" class="event-banner">
+        <div class="event-left">
+          <span class="event-dot"></span>
+          <span id="eventText" class="event-text">正在加载历史快照数据…</span>
+        </div>
+        <span id="snapshotDate" class="muted tabular-nums"></span>
+      </div>
+
+      <div class="axis-header">
+        <div id="labelColHeader" class="axis-label-col">排名 · 仓库</div>
+        <div id="axisTicks" class="axis-ticks"></div>
+      </div>
+
+      <div id="stageWrapper" class="stage-wrapper">
+        <div id="gridOverlay" class="grid-overlay"></div>
+        <div id="barsContainer" class="bars-container"></div>
+
+        <div id="watermark" class="watermark">
+          <div id="wmTag" class="wm-tag">全站 Top 100 · 累计总 Star</div>
+          <div id="wmDate" class="wm-date tabular-nums">-</div>
+          <div id="wmSub" class="wm-sub tabular-nums">-</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer Attribution -->
+    <footer class="footer">
+      <span>
+        数据来源：2018–2026 历史基线整理自
+        <a href="https://github.com/EvanLi/Github-Ranking" target="_blank" rel="noopener noreferrer">EvanLi/Github-Ranking</a>
+        （MIT License），后续每周一由 GitHub Actions 通过 GitHub 官方 API 自动增量更新。月新增 Star 按真实采样天数折算为标准月均值，突发空降项目以「当月 Star − 上月入榜门槛」作为保守下界并标注「空降」。
+      </span>
+      <span>Unofficial community project, not affiliated with GitHub, Inc.</span>
+    </footer>
+  </div>
+
+  <!-- Floating Hover Tooltip -->
+  <div id="hoverTip" class="hover-tip hidden">
+    <div class="tip-head">
+      <span id="tipTitle" class="tip-title"></span>
+      <span id="tipLang" class="tip-lang"></span>
+    </div>
+    <p id="tipDesc" class="tip-desc"></p>
+    <div class="tip-foot">
+      <span>点左侧名字/↗ 打开 GitHub</span>
+      <span>点条形看 8 年轨迹</span>
+    </div>
+  </div>
+
+  <!-- Quick-View Repo Modal -->
+  <div id="inspectorBackdrop" class="modal-backdrop hidden">
+    <div id="inspector" class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title-wrap">
+          <div class="modal-title-row">
+            <a id="inspLink" href="#" target="_blank" rel="noopener noreferrer" class="modal-repo-link"></a>
+            <span id="inspCat" class="pill"></span>
+            <span id="inspLang" class="pill pill-muted"></span>
+          </div>
+          <p id="inspDesc" class="modal-desc"></p>
+        </div>
+        <button id="btnCloseInsp" type="button" class="btn-outline" title="关闭 (Esc)">关闭 ✕</button>
+      </div>
+
+      <div class="modal-actions">
+        <a id="inspOpenBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn-primary">
+          <span>前往 GitHub 查看项目</span>
+          <span>↗</span>
+        </a>
+        <button id="inspCopyBtn" type="button" class="btn-outline">
+          <span id="inspCopyLabel">复制仓库链接</span>
+        </button>
+        <span id="inspUrlText" class="modal-url"></span>
+      </div>
+
+      <div class="modal-kpis">
+        <div class="modal-kpi">
+          <div class="kpi-label">当前榜排名</div>
+          <div id="inspCurRank" class="kpi-val tabular-nums">-</div>
+        </div>
+        <div class="modal-kpi">
+          <div class="kpi-label">当月 Star（月增）</div>
+          <div id="inspCurStars" class="kpi-val tabular-nums">-</div>
+        </div>
+        <div class="modal-kpi">
+          <div class="kpi-label">该榜最高排名</div>
+          <div id="inspPeakRank" class="kpi-val tabular-nums">-</div>
+        </div>
+        <div class="modal-kpi">
+          <div class="kpi-label">在榜时长</div>
+          <div id="inspMonths" class="kpi-val tabular-nums">-</div>
+        </div>
+      </div>
+
+      <div class="modal-chart-wrap">
+        <div class="modal-chart-head">
+          <div class="seg-group">
+            <button id="btnChartTotal" type="button" class="seg-btn">累计 Star 曲线</button>
+            <button id="btnChartGain" type="button" class="seg-btn">月新增柱状图</button>
+          </div>
+          <span id="inspHoverVal" class="tabular-nums"></span>
+        </div>
+        <div id="inspChart" class="insp-chart"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
