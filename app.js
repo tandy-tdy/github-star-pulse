@@ -20,6 +20,12 @@
     { key: "C",          label: "C",              short: "C Top 50", maxRows: 50 }
   ];
 
+  const RADAR_WIN_META = {
+    d7:  { label: "近 7 天新星",  short: "7 天新星" },
+    d30: { label: "近 30 天黑马", short: "30 天黑马" },
+    d90: { label: "近 90 天潜力", short: "90 天潜力" }
+  };
+
   const MILESTONES = [
     { ym: "2019-05", label: "996.ICU 冲第2", note: "2019-04~05：996.ICU 现象级爆发" },
     { ym: "2023-05", label: "AutoGPT / SD", note: "2023-05：生成式 AI 爆发，AutoGPT 与 SD WebUI 空降" },
@@ -44,9 +50,12 @@
 
   let months = [];
   let repos = [];
+  let radarData = null;
   const boardCache = new Map();
 
   const state = {
+    activeTab: "history", // "history" | "radar"
+    // History tab state
     boardKey: "all",
     mode: "total",
     pos: 0,
@@ -59,10 +68,19 @@
     pinnedId: null,
     inspChartMode: "total",
     resumeAfterModal: false,
+    resumeAfterTabSwitch: false,
     needsSettle: false,
     smoothMax: 320000,
     lastTs: 0,
-    ready: false
+    ready: false,
+    // Radar tab state
+    radarWin: "d7",
+    radarSort: "stars",
+    radarLang: "ALL",
+    radarCat: null,
+    radarCodeOnly: false,
+    radarSearch: "",
+    radarLoaded: false
   };
 
   const smoothY = new Map();
@@ -70,12 +88,17 @@
 
   const els = {
     rangeBadge: document.getElementById("rangeBadge"),
+    pageSubtitle: document.getElementById("pageSubtitle"),
     btnTheme: document.getElementById("btnTheme"),
-    kpiMonth: document.getElementById("kpiMonth"),
+    kpi1Label: document.getElementById("kpi1Label"),
+    kpi1Val: document.getElementById("kpi1Val"),
     kpi2Label: document.getElementById("kpi2Label"),
     kpi2Val: document.getElementById("kpi2Val"),
     kpi3Label: document.getElementById("kpi3Label"),
     kpi3Val: document.getElementById("kpi3Val"),
+    viewHistory: document.getElementById("viewHistory"),
+    viewRadar: document.getElementById("viewRadar"),
+    // History elements
     boardTabs: document.getElementById("boardTabs"),
     btnPlay: document.getElementById("btnPlay"),
     playIcon: document.getElementById("playIcon"),
@@ -125,8 +148,32 @@
     btnChartGain: document.getElementById("btnChartGain"),
     inspChart: document.getElementById("inspChart"),
     inspHoverVal: document.getElementById("inspHoverVal"),
-    btnCloseInsp: document.getElementById("btnCloseInsp")
+    btnCloseInsp: document.getElementById("btnCloseInsp"),
+    // Radar elements
+    radarLangTabs: document.getElementById("radarLangTabs"),
+    btnRadarCodeOnly: document.getElementById("btnRadarCodeOnly"),
+    radarSearchInput: document.getElementById("radarSearchInput"),
+    btnRadarClearSearch: document.getElementById("btnRadarClearSearch"),
+    btnRadarResetFilters: document.getElementById("btnRadarResetFilters"),
+    radarCountHint: document.getElementById("radarCountHint"),
+    radarLegendBar: document.getElementById("radarLegendBar"),
+    radarCatShareHint: document.getElementById("radarCatShareHint"),
+    radarShareStrip: document.getElementById("radarShareStrip"),
+    radarBannerText: document.getElementById("radarBannerText"),
+    radarUpdatedText: document.getElementById("radarUpdatedText"),
+    radarGrid: document.getElementById("radarGrid"),
+    radarEmpty: document.getElementById("radarEmpty"),
+    btnRadarEmptyReset: document.getElementById("btnRadarEmptyReset")
   };
+
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
 
   function getBoardMeta(key) {
     return BOARD_META.find(b => b.key === key) || BOARD_META[0];
@@ -175,7 +222,6 @@
     const rawFrames = await resp.json();
     const meta = getBoardMeta(key);
 
-    // Format of each frame in board JSON: [mi, [[rid, stars, gain, isSurge], ...]]
     const frames = rawFrames.map(([mi, rows], idx) => {
       const mo = months[mi];
       const map = new Map();
@@ -216,6 +262,15 @@
     return built;
   }
 
+  async function loadRadar() {
+    if (radarData) return radarData;
+    const resp = await fetch("./data/radar.json");
+    if (!resp.ok) throw new Error("无法加载 data/radar.json");
+    radarData = await resp.json();
+    state.radarLoaded = true;
+    return radarData;
+  }
+
   function parseHash() {
     const hash = window.location.hash.replace(/^#/, "");
     if (!hash) return {};
@@ -229,8 +284,14 @@
 
   let lastHash = "";
   function syncHash(ym) {
-    const next = `#board=${encodeURIComponent(state.boardKey)}&mode=${state.mode}&ym=${ym}`;
-    if (next !== lastHash && !state.playing) {
+    let next = "";
+    if (state.activeTab === "radar") {
+      next = `#tab=radar&win=${state.radarWin}&sort=${state.radarSort}`;
+    } else {
+      if (state.playing) return;
+      next = `#tab=history&board=${encodeURIComponent(state.boardKey)}&mode=${state.mode}&ym=${ym}`;
+    }
+    if (next && next !== lastHash) {
       lastHash = next;
       try {
         history.replaceState(null, "", next);
@@ -239,7 +300,7 @@
   }
 
   function initTheme() {
-    const saved = localStorage.getItem("gsr-theme");
+    const saved = localStorage.getItem("gsp-theme") || localStorage.getItem("gsr-theme");
     if (saved === "light" || saved === "dark") {
       document.documentElement.dataset.theme = saved;
     }
@@ -248,9 +309,61 @@
       const isDark = root.dataset.theme === "dark" || (!root.dataset.theme && window.matchMedia("(prefers-color-scheme: dark)").matches);
       const next = isDark ? "light" : "dark";
       root.dataset.theme = next;
-      localStorage.setItem("gsr-theme", next);
+      localStorage.setItem("gsp-theme", next);
     });
   }
+
+  /* ==================== PRIMARY TAB SWITCHING ==================== */
+
+  async function switchPrimaryTab(tab) {
+    if (tab !== "history" && tab !== "radar") return;
+    state.activeTab = tab;
+
+    document.querySelectorAll(".primary-tab").forEach(btn => {
+      btn.classList.toggle("is-active", btn.dataset.tab === tab);
+    });
+
+    els.viewHistory.classList.toggle("hidden", tab !== "history");
+    els.viewRadar.classList.toggle("hidden", tab !== "radar");
+
+    if (tab === "radar") {
+      hideHoverTip();
+      if (state.playing) {
+        state.resumeAfterTabSwitch = true;
+        state.playing = false;
+        syncPlayBtn();
+      }
+      els.pageSubtitle.textContent = "捕捉近 7 / 30 / 90 天新建的高增速开源黑马 · 支持按总 Star 或日均增速排序、语言/分类/纯代码筛选与 Topic 点选";
+      if (!radarData) {
+        els.radarBannerText.textContent = "正在加载近期黑马雷达数据…";
+        try {
+          await loadRadar();
+        } catch (err) {
+          els.radarBannerText.textContent = "加载雷达数据失败：" + err.message;
+          return;
+        }
+      }
+      renderRadar();
+      syncHash();
+    } else {
+      els.pageSubtitle.textContent = "点击左侧仓库名 / ↗ 直达 GitHub · 点击彩色柱状条弹出项目速览与 8 年轨迹 · 空格播放/暂停 · ←/→ 逐月步进";
+      if (state.ready) {
+        syncBoardChrome();
+        renderFrame(true);
+        if (state.resumeAfterTabSwitch) {
+          const b = getBoard();
+          if (b && state.pos < b.frames.length - 1) {
+            state.playing = true;
+            state.lastTs = 0;
+            syncPlayBtn();
+          }
+          state.resumeAfterTabSwitch = false;
+        }
+      }
+    }
+  }
+
+  /* ==================== HISTORY TAB ==================== */
 
   function buildBoardTabs() {
     els.boardTabs.innerHTML = "";
@@ -311,7 +424,6 @@
     els.scrubber.max = String(maxP);
     els.scrubStart.textContent = frames[minP].ym.replace("-", ".");
     els.scrubEnd.textContent = frames[maxP].ym.replace("-", ".");
-    els.rangeBadge.textContent = `${b.meta.short} · ${frames[minP].ym} → ${frames[maxP].ym} (${frames.length - minP} 期)`;
     els.btnTop100.style.display = b.maxRows >= 100 ? "" : "none";
 
     els.boardTabs.querySelectorAll(".board-tab").forEach(btn => {
@@ -322,15 +434,21 @@
       btn.classList.toggle("is-active", btn.dataset.mode === state.mode);
     });
 
-    if (state.mode === "gain") {
-      els.kpi2Label.textContent = "当月增速榜首";
-      els.kpi3Label.textContent = "前 15 合计月增";
-      els.wmTag.textContent = `${b.meta.short} · 月新增 Star 竞速`;
-    } else {
-      els.kpi2Label.textContent = "当前榜总 Star";
-      els.kpi3Label.textContent = `第 ${b.maxRows} 名门槛`;
-      els.wmTag.textContent = `${b.meta.short} · 累计总 Star`;
+    if (state.activeTab === "history") {
+      els.rangeBadge.textContent = `${b.meta.short} · ${frames[minP].ym} → ${frames[maxP].ym} (${frames.length - minP} 期)`;
+      els.kpi1Label.textContent = "当前月份";
+      if (state.mode === "gain") {
+        els.kpi2Label.textContent = "当月增速榜首";
+        els.kpi3Label.textContent = "前 15 合计月增";
+      } else {
+        els.kpi2Label.textContent = "当前榜总 Star";
+        els.kpi3Label.textContent = `第 ${b.maxRows} 名门槛`;
+      }
     }
+
+    els.wmTag.textContent = state.mode === "gain"
+      ? `${b.meta.short} · 月新增 Star 竞速`
+      : `${b.meta.short} · 累计总 Star`;
   }
 
   function buildMilestones() {
@@ -354,33 +472,48 @@
     });
   }
 
-  function buildLegend() {
-    els.legendBar.innerHTML = "";
+  function buildLegend(container, onSelect) {
+    container.innerHTML = "";
     Object.entries(CATS).forEach(([key, cfg]) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.dataset.cat = key;
       btn.className = "cat-pill";
       btn.innerHTML = `<span class="cat-dot" style="background:${cfg.color}"></span><span>${cfg.label}</span><span class="cat-cnt"></span>`;
-      btn.addEventListener("click", () => {
-        state.activeCat = state.activeCat === key ? null : key;
-        syncLegendStyles();
-        renderFrame(true);
-      });
-      els.legendBar.appendChild(btn);
+      btn.addEventListener("click", () => onSelect(key));
+      container.appendChild(btn);
     });
-    syncLegendStyles();
   }
 
-  function syncLegendStyles() {
-    els.legendBar.querySelectorAll(".cat-pill").forEach(btn => {
+  function syncLegendStyles(container, activeCat) {
+    container.querySelectorAll(".cat-pill").forEach(btn => {
       const key = btn.dataset.cat;
-      const isSel = state.activeCat === key;
-      const isDim = state.activeCat && !isSel;
+      const isSel = activeCat === key;
+      const isDim = activeCat && !isSel;
       btn.style.borderColor = isSel ? CATS[key].color : "var(--border)";
       btn.style.background = isSel ? CATS[key].bg : "transparent";
       btn.style.opacity = isDim ? "0.45" : "1";
     });
+  }
+
+  function renderCategoryShareInto(counts, total, legendEl, stripEl, hintEl) {
+    const denom = total || 1;
+    legendEl.querySelectorAll(".cat-pill").forEach(btn => {
+      const k = btn.dataset.cat;
+      btn.querySelector(".cat-cnt").textContent = counts[k] || 0;
+    });
+    let stripHtml = "";
+    Object.entries(CATS).forEach(([k, cfg]) => {
+      const pct = ((counts[k] || 0) / denom) * 100;
+      if (pct <= 0) return;
+      stripHtml += `<div style="width:${pct.toFixed(2)}%;background:${cfg.color}" title="${cfg.label}: ${counts[k]} 个 (${pct.toFixed(0)}%)"></div>`;
+    });
+    stripEl.innerHTML = stripHtml;
+    const pAI = Math.round(((counts.ai || 0) / denom) * 100);
+    const pLearn = Math.round((((counts.learning || 0) + (counts.awesome || 0)) / denom) * 100);
+    const pFE = Math.round(((counts.frontend || 0) / denom) * 100);
+    const pTool = Math.round(((counts.devinfra || 0) / denom) * 100);
+    hintEl.textContent = `AI ${pAI}% · 教程+清单 ${pLearn}% · 前端 ${pFE}% · 工具 ${pTool}%`;
   }
 
   function syncPlayBtn() {
@@ -553,7 +686,7 @@
     const maxP = b ? b.frames.length - 1 : 0;
     state.pinnedId = null;
     renderInspector();
-    if (state.resumeAfterModal && state.pos < maxP) {
+    if (state.resumeAfterModal && state.pos < maxP && state.activeTab === "history") {
       state.playing = true;
       state.lastTs = 0;
       syncPlayBtn();
@@ -627,29 +760,13 @@
     els.gridOverlay.innerHTML = gridHtml;
   }
 
-  function updateCategoryShare(frame) {
+  function updateHistoryCategoryShare(frame) {
     const counts = { ai: 0, learning: 0, awesome: 0, frontend: 0, devinfra: 0, other: 0 };
     frame.top.forEach(([rid]) => {
       const c = repos[rid].cat;
       counts[c] = (counts[c] || 0) + 1;
     });
-    const total = frame.top.length || 1;
-    els.legendBar.querySelectorAll(".cat-pill").forEach(btn => {
-      const k = btn.dataset.cat;
-      btn.querySelector(".cat-cnt").textContent = counts[k] || 0;
-    });
-    let stripHtml = "";
-    Object.entries(CATS).forEach(([k, cfg]) => {
-      const pct = (counts[k] / total) * 100;
-      if (pct <= 0) return;
-      stripHtml += `<div style="width:${pct.toFixed(2)}%;background:${cfg.color}" title="${cfg.label}: ${counts[k]} 个 (${pct.toFixed(0)}%)"></div>`;
-    });
-    els.shareStrip.innerHTML = stripHtml;
-    const pAI = Math.round((counts.ai / total) * 100);
-    const pLearn = Math.round(((counts.learning + counts.awesome) / total) * 100);
-    const pFE = Math.round((counts.frontend / total) * 100);
-    const pTool = Math.round((counts.devinfra / total) * 100);
-    els.catShareHint.textContent = `AI ${pAI}% · 教程+清单 ${pLearn}% · 前端 ${pFE}% · 工具 ${pTool}%`;
+    renderCategoryShareInto(counts, frame.top.length, els.legendBar, els.shareStrip, els.catShareHint);
   }
 
   function renderFrame(snapImmediate) {
@@ -659,29 +776,31 @@
     const labelW = getLabelWidth();
     const { rowH, barH } = getRowMetrics();
 
-    els.kpiMonth.textContent = dispFrame.ym;
     els.wmDate.textContent = dispFrame.ym;
     els.eventText.textContent = getEraNote(dispFrame.ym);
     els.snapshotDate.textContent = "快照日 " + dispFrame.dt;
     els.scrubber.value = String(state.pos);
     els.watermark.style.display = state.topN <= 25 ? "block" : "none";
-    syncHash(dispFrame.ym);
 
-    if (state.mode === "gain") {
-      const top1Gain = items.length ? items[0].val : 0;
-      const top15Sum = items.slice(0, 15).reduce((acc, it) => acc + it.val, 0);
-      els.kpi2Val.textContent = top1Gain > 0 ? `+${fmtShort(top1Gain)}/月` : "-";
-      els.kpi3Val.textContent = top15Sum > 0 ? `+${fmtShort(top15Sum)}/月` : "-";
-      els.wmSub.textContent = top1Gain > 0 ? `当月榜首 +${fmtShort(top1Gain)} ★/月` : "暂无增量";
-    } else {
-      const tot = f0.total + (f1.total - f0.total) * frac;
-      const cut = f0.cutoff + (f1.cutoff - f0.cutoff) * frac;
-      els.kpi2Val.textContent = fmtShort(tot);
-      els.kpi3Val.textContent = fmtNum(cut);
-      els.wmSub.textContent = `${getBoard().meta.short} 合计 ${fmtShort(tot)} ★`;
+    if (state.activeTab === "history") {
+      els.kpi1Val.textContent = dispFrame.ym;
+      syncHash(dispFrame.ym);
+      if (state.mode === "gain") {
+        const top1Gain = items.length ? items[0].val : 0;
+        const top15Sum = items.slice(0, 15).reduce((acc, it) => acc + it.val, 0);
+        els.kpi2Val.textContent = top1Gain > 0 ? `+${fmtShort(top1Gain)}/月` : "-";
+        els.kpi3Val.textContent = top15Sum > 0 ? `+${fmtShort(top15Sum)}/月` : "-";
+        els.wmSub.textContent = top1Gain > 0 ? `当月榜首 +${fmtShort(top1Gain)} ★/月` : "暂无增量";
+      } else {
+        const tot = f0.total + (f1.total - f0.total) * frac;
+        const cut = f0.cutoff + (f1.cutoff - f0.cutoff) * frac;
+        els.kpi2Val.textContent = fmtShort(tot);
+        els.kpi3Val.textContent = fmtNum(cut);
+        els.wmSub.textContent = `${getBoard().meta.short} 合计 ${fmtShort(tot)} ★`;
+      }
     }
 
-    updateCategoryShare(dispFrame);
+    updateHistoryCategoryShare(dispFrame);
 
     const visible = items.slice(0, state.topN);
     const query = state.search.trim().toLowerCase();
@@ -944,28 +1063,231 @@
     }
   }
 
+  /* ==================== RADAR TAB ==================== */
+
+  function buildRadarLangTabs(items) {
+    const langCounts = new Map();
+    items.forEach(it => {
+      const l = it.lang || "无主语言";
+      langCounts.set(l, (langCounts.get(l) || 0) + 1);
+    });
+    const sortedLangs = Array.from(langCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10);
+
+    if (state.radarLang !== "ALL" && !langCounts.has(state.radarLang)) {
+      state.radarLang = "ALL";
+    }
+
+    els.radarLangTabs.innerHTML = "";
+    const addTab = (key, label) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "board-tab" + (state.radarLang === key ? " is-active" : "");
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        state.radarLang = key;
+        renderRadar();
+      });
+      els.radarLangTabs.appendChild(btn);
+    };
+
+    addTab("ALL", `🌐 全部语言 (${items.length})`);
+    sortedLangs.forEach(([lang, cnt]) => addTab(lang, `${lang} (${cnt})`));
+  }
+
+  function resetRadarFilters() {
+    state.radarLang = "ALL";
+    state.radarCat = null;
+    state.radarCodeOnly = false;
+    state.radarSearch = "";
+    els.radarSearchInput.value = "";
+    els.btnRadarClearSearch.classList.add("hidden");
+    renderRadar();
+  }
+
+  function renderRadar() {
+    if (!radarData) return;
+    const win = radarData.windows && radarData.windows[state.radarWin];
+    if (!win) return;
+
+    const winMeta = RADAR_WIN_META[state.radarWin] || RADAR_WIN_META.d7;
+    const allItems = win.items || [];
+
+    // Sync control button states
+    document.querySelectorAll(".win-btn").forEach(btn => {
+      btn.classList.toggle("is-active", btn.dataset.win === state.radarWin);
+    });
+    document.querySelectorAll(".sort-btn").forEach(btn => {
+      btn.classList.toggle("is-active", btn.dataset.sort === state.radarSort);
+    });
+    els.btnRadarCodeOnly.classList.toggle("is-active", state.radarCodeOnly);
+    syncLegendStyles(els.radarLegendBar, state.radarCat);
+    buildRadarLangTabs(allItems);
+
+    // Category distribution across the full window cohort
+    const counts = { ai: 0, learning: 0, awesome: 0, frontend: 0, devinfra: 0, other: 0 };
+    allItems.forEach(it => {
+      const c = it.cat || "other";
+      counts[c] = (counts[c] || 0) + 1;
+    });
+    renderCategoryShareInto(counts, allItems.length, els.radarLegendBar, els.radarShareStrip, els.radarCatShareHint);
+
+    // Filter items
+    const q = state.radarSearch.trim().toLowerCase();
+    const filtered = allItems.filter(it => {
+      if (state.radarCodeOnly && it.isCode !== 1) return false;
+      if (state.radarCat && it.cat !== state.radarCat) return false;
+      if (state.radarLang !== "ALL") {
+        const itemLang = it.lang || "无主语言";
+        if (itemLang !== state.radarLang) return false;
+      }
+      if (q) {
+        const hay = `${it.fn} ${it.lang || ""} ${it.desc || ""} ${(it.topics || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    // Sort
+    const sorted = filtered.slice().sort((a, b) => {
+      if (state.radarSort === "velocity") {
+        return (b.starsPerDay - a.starsPerDay) || (b.stars - a.stars);
+      }
+      return (b.stars - a.stars) || (b.starsPerDay - a.starsPerDay);
+    });
+
+    const hasFilters = Boolean(state.radarCodeOnly || state.radarCat || state.radarLang !== "ALL" || q);
+    els.btnRadarResetFilters.classList.toggle("hidden", !hasFilters);
+    els.radarCountHint.textContent = `显示 ${sorted.length} / ${allItems.length} 个黑马项目`;
+
+    // Update Header KPIs & Banner when Radar tab is active
+    const updatedDisplay = (radarData.updatedAt || radarData.snapshotDate || "").replace("T", " ").replace("Z", " UTC");
+    if (state.activeTab === "radar") {
+      els.rangeBadge.textContent = `黑马雷达 · ${winMeta.short} · 更新于 ${radarData.snapshotDate || "-"}`;
+      els.kpi1Label.textContent = "扫描窗口";
+      els.kpi1Val.textContent = winMeta.label;
+      const maxStars = sorted.length ? Math.max(...sorted.map(x => x.stars)) : 0;
+      const maxVel = sorted.length ? Math.max(...sorted.map(x => x.starsPerDay)) : 0;
+      els.kpi2Label.textContent = "窗口最高 Star";
+      els.kpi2Val.textContent = maxStars > 0 ? `${fmtShort(maxStars)} ★` : "-";
+      els.kpi3Label.textContent = "最高日均增速";
+      els.kpi3Val.textContent = maxVel > 0 ? `+${fmtShort(maxVel)}/天` : "-";
+    }
+
+    const sortDesc = state.radarSort === "velocity" ? "按日均增速（★/天）排序" : "按总 Star 数排序";
+    els.radarBannerText.textContent = `${winMeta.label}：筛选 ${win.since} 之后新建、Star ≥ ${win.minStars} 的活跃开源仓库 · ${sortDesc}`;
+    els.radarUpdatedText.textContent = updatedDisplay ? `刷新于 ${updatedDisplay}` : "";
+
+    if (!sorted.length) {
+      els.radarGrid.innerHTML = "";
+      els.radarEmpty.classList.remove("hidden");
+      return;
+    }
+    els.radarEmpty.classList.add("hidden");
+
+    const metricMax = state.radarSort === "velocity"
+      ? Math.max(1, sorted[0].starsPerDay)
+      : Math.max(1, sorted[0].stars);
+
+    const html = sorted.map((it, idx) => {
+      const rank = idx + 1;
+      const rankCls = rank <= 3 ? ` top-${rank}` : "";
+      const parts = it.fn.split("/");
+      const owner = parts[0] || "";
+      const name = parts.slice(1).join("/") || it.fn;
+      const url = `https://github.com/${it.fn}`;
+      const cfg = CATS[it.cat] || CATS.other;
+
+      let changeBadge = "";
+      if (it.isNew) {
+        changeBadge = `<span class="radar-pill radar-pill-new">NEW</span>`;
+      } else if (typeof it.rankDelta === "number" && it.rankDelta !== 0) {
+        changeBadge = it.rankDelta > 0
+          ? `<span class="radar-pill radar-pill-up tabular-nums">▲${it.rankDelta}</span>`
+          : `<span class="radar-pill radar-pill-down tabular-nums">▼${Math.abs(it.rankDelta)}</span>`;
+      }
+
+      const langBadge = it.lang ? `<span class="radar-pill radar-pill-lang">${esc(it.lang)}</span>` : "";
+      const catBadge = `<span class="radar-pill" style="background:${cfg.bg};color:${cfg.color}">${cfg.short}</span>`;
+
+      const topicsHtml = (it.topics && it.topics.length)
+        ? `<div class="radar-topics">${it.topics.map(t => `<button type="button" class="radar-topic" data-topic="${esc(t)}">#${esc(t)}</button>`).join("")}</div>`
+        : "";
+
+      const delta1dHtml = (typeof it.delta1d === "number" && it.delta1d > 0)
+        ? `<span class="radar-delta1d tabular-nums" title="较前一日快照净增">24h +${fmtNum(it.delta1d)}</span>`
+        : "";
+
+      const ageText = it.ageDays <= 1 ? "新建于 1 天内" : `建于 ${it.ageDays} 天前`;
+      const createdShort = it.createdAt ? it.createdAt.slice(5) : "";
+      const licHtml = it.license ? ` · ${esc(it.license)}` : "";
+
+      const barMetric = state.radarSort === "velocity" ? it.starsPerDay : it.stars;
+      const barPct = Math.max(3, Math.min(100, (barMetric / metricMax) * 100));
+
+      return `
+        <article class="radar-card">
+          <div class="radar-card-head">
+            <div class="radar-card-title">
+              <span class="radar-rank${rankCls}">#${rank}</span>
+              <a class="radar-repo-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="在 GitHub 打开 ${esc(it.fn)}">
+                <span class="radar-owner">${esc(owner)}/</span><span>${esc(name)}</span><span class="bar-ext" aria-hidden="true">↗</span>
+              </a>
+            </div>
+            <div class="radar-card-badges">
+              ${changeBadge}
+              ${catBadge}
+              ${langBadge}
+            </div>
+          </div>
+          <p class="radar-desc" title="${esc(it.desc || "暂无项目简介")}">${esc(it.desc || "暂无项目简介")}</p>
+          ${topicsHtml}
+          <div class="radar-metrics">
+            <div class="radar-metrics-left">
+              <span class="radar-star-val tabular-nums">★ ${fmtNum(it.stars)}</span>
+              <span class="radar-vel tabular-nums" title="总 Star ÷ 建库天数">⚡ +${fmtNum(it.starsPerDay)}/天</span>
+              ${delta1dHtml}
+            </div>
+            <div class="radar-metrics-right">
+              <span class="radar-meta-muted tabular-nums">⑂ ${fmtShort(it.forks)}</span>
+              <span class="radar-meta-muted tabular-nums" title="创建日期 ${esc(it.createdAt || "")}">${ageText} (${esc(createdShort)})${licHtml}</span>
+            </div>
+          </div>
+          <div class="radar-bar-track"><div class="radar-bar-fill" style="width:${barPct.toFixed(1)}%;background:${cfg.color}"></div></div>
+        </article>
+      `;
+    }).join("");
+
+    els.radarGrid.innerHTML = html;
+  }
+
+  /* ==================== ANIMATION LOOP ==================== */
+
   function tick(ts) {
     if (!state.lastTs) state.lastTs = ts;
     const dt = Math.min(0.1, (ts - state.lastTs) / 1000);
     state.lastTs = ts;
 
-    const b = getBoard();
-    if (state.ready && b) {
-      const frames = b.frames;
-      const maxP = frames.length - 1;
-      if (state.playing) {
-        const i0 = Math.max(getMinPos(), Math.min(maxP - 1, Math.floor(state.pos)));
-        const monthSpan = Math.max(1, frames[i0 + 1].monthNum - frames[i0].monthNum);
-        const basePace = state.mode === "gain" ? 1.55 : 2.0;
-        state.pos += (basePace * state.speed * dt) / monthSpan;
-        if (state.pos >= maxP) {
-          state.pos = maxP;
-          state.playing = false;
-          syncPlayBtn();
+    if (state.activeTab === "history") {
+      const b = getBoard();
+      if (state.ready && b) {
+        const frames = b.frames;
+        const maxP = frames.length - 1;
+        if (state.playing) {
+          const i0 = Math.max(getMinPos(), Math.min(maxP - 1, Math.floor(state.pos)));
+          const monthSpan = Math.max(1, frames[i0 + 1].monthNum - frames[i0].monthNum);
+          const basePace = state.mode === "gain" ? 1.55 : 2.0;
+          state.pos += (basePace * state.speed * dt) / monthSpan;
+          if (state.pos >= maxP) {
+            state.pos = maxP;
+            state.playing = false;
+            syncPlayBtn();
+          }
+          renderFrame(false);
+        } else if (state.needsSettle) {
+          renderFrame(false);
         }
-        renderFrame(false);
-      } else if (state.needsSettle) {
-        renderFrame(false);
       }
     }
     requestAnimationFrame(tick);
@@ -984,7 +1306,15 @@
     setTimeout(() => { els.inspCopyLabel.textContent = "复制仓库链接"; }, 1600);
   }
 
+  /* ==================== EVENTS ==================== */
+
   function bindEvents() {
+    // Primary Tabs
+    document.querySelectorAll(".primary-tab").forEach(btn => {
+      btn.addEventListener("click", () => switchPrimaryTab(btn.dataset.tab));
+    });
+
+    // History Controls
     document.querySelectorAll(".mode-btn").forEach(btn => {
       btn.addEventListener("click", () => switchMode(btn.dataset.mode));
     });
@@ -1095,13 +1425,65 @@
       }
     });
 
+    // Radar Controls
+    document.querySelectorAll(".win-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.win === state.radarWin) return;
+        state.radarWin = btn.dataset.win;
+        renderRadar();
+        syncHash();
+      });
+    });
+
+    document.querySelectorAll(".sort-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.sort === state.radarSort) return;
+        state.radarSort = btn.dataset.sort;
+        renderRadar();
+        syncHash();
+      });
+    });
+
+    els.btnRadarCodeOnly.addEventListener("click", () => {
+      state.radarCodeOnly = !state.radarCodeOnly;
+      renderRadar();
+    });
+
+    els.radarSearchInput.addEventListener("input", () => {
+      state.radarSearch = els.radarSearchInput.value;
+      els.btnRadarClearSearch.classList.toggle("hidden", !state.radarSearch);
+      renderRadar();
+    });
+
+    els.btnRadarClearSearch.addEventListener("click", () => {
+      state.radarSearch = "";
+      els.radarSearchInput.value = "";
+      els.btnRadarClearSearch.classList.add("hidden");
+      renderRadar();
+    });
+
+    els.btnRadarResetFilters.addEventListener("click", resetRadarFilters);
+    els.btnRadarEmptyReset.addEventListener("click", resetRadarFilters);
+
+    // Click any topic chip to filter Radar by that topic
+    els.radarGrid.addEventListener("click", ev => {
+      const btn = ev.target.closest(".radar-topic");
+      if (!btn) return;
+      const topic = btn.dataset.topic || "";
+      state.radarSearch = topic;
+      els.radarSearchInput.value = topic;
+      els.btnRadarClearSearch.classList.toggle("hidden", !topic);
+      renderRadar();
+    });
+
     window.addEventListener("keydown", e => {
       if (e.code === "Escape" && state.pinnedId !== null) {
         e.preventDefault();
         closeInspectorModal();
         return;
       }
-      if (document.activeElement === els.searchInput) return;
+      if (state.activeTab !== "history") return;
+      if (document.activeElement === els.searchInput || document.activeElement === els.radarSearchInput) return;
       if (e.code === "Space") {
         e.preventDefault();
         els.btnPlay.click();
@@ -1114,15 +1496,35 @@
       }
     });
 
-    window.addEventListener("resize", () => renderFrame(true));
+    window.addEventListener("resize", () => {
+      if (state.activeTab === "history") renderFrame(true);
+    });
   }
+
+  /* ==================== BOOTSTRAP ==================== */
 
   async function bootstrap() {
     initTheme();
     buildBoardTabs();
     buildMilestones();
-    buildLegend();
+    buildLegend(els.legendBar, key => {
+      state.activeCat = state.activeCat === key ? null : key;
+      syncLegendStyles(els.legendBar, state.activeCat);
+      renderFrame(true);
+    });
+    syncLegendStyles(els.legendBar, state.activeCat);
+
+    buildLegend(els.radarLegendBar, key => {
+      state.radarCat = state.radarCat === key ? null : key;
+      renderRadar();
+    });
+    syncLegendStyles(els.radarLegendBar, state.radarCat);
+
     bindEvents();
+
+    const params = parseHash();
+    if (params.win && RADAR_WIN_META[params.win]) state.radarWin = params.win;
+    if (params.sort === "velocity" || params.sort === "stars") state.radarSort = params.sort;
 
     try {
       const metaResp = await fetch("./data/meta.json");
@@ -1145,8 +1547,6 @@
         url: "https://github.com/" + r[0]
       }));
 
-      // Honor URL hash state if present
-      const params = parseHash();
       const initBoard = (params.board && BOARD_META.some(b => b.key === params.board)) ? params.board : "all";
       if (params.mode === "gain" || params.mode === "total") state.mode = params.mode;
 
@@ -1169,6 +1569,10 @@
       syncPlayBtn();
       renderFrame(true);
       requestAnimationFrame(tick);
+
+      if (params.tab === "radar") {
+        await switchPrimaryTab("radar");
+      }
     } catch (err) {
       els.eventText.textContent = "加载数据失败（若在本地预览，请通过本地 HTTP 服务打开，如 python3 -m http.server）：" + err.message;
     }
