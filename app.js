@@ -134,9 +134,10 @@
     inspectorBackdrop: document.getElementById("inspectorBackdrop"),
     inspLink: document.getElementById("inspLink"),
     inspOpenBtn: document.getElementById("inspOpenBtn"),
+    inspDeepWikiBtn: document.getElementById("inspDeepWikiBtn"),
+    inspZreadBtn: document.getElementById("inspZreadBtn"),
     inspCopyBtn: document.getElementById("inspCopyBtn"),
     inspCopyLabel: document.getElementById("inspCopyLabel"),
-    inspUrlText: document.getElementById("inspUrlText"),
     inspCat: document.getElementById("inspCat"),
     inspLang: document.getElementById("inspLang"),
     inspDesc: document.getElementById("inspDesc"),
@@ -333,7 +334,7 @@
         state.playing = false;
         syncPlayBtn();
       }
-      els.pageSubtitle.textContent = "捕捉近 7 / 30 / 90 天新建的高增速开源黑马 · 支持按总 Star 或日均增速排序、语言/分类/纯代码筛选与 Topic 点选";
+      els.pageSubtitle.textContent = "捕捉近 7 / 30 / 90 天新建的高增速开源黑马 · 点仓库名进 GitHub · 点 DeepWiki / Zread 一键看 AI 架构解读与提问";
       if (!radarData) {
         els.radarBannerText.textContent = "正在加载近期黑马雷达数据…";
         try {
@@ -960,8 +961,9 @@
     els.inspLink.textContent = r.fn;
     els.inspLink.href = r.url;
     els.inspOpenBtn.href = r.url;
-    els.inspUrlText.textContent = r.url;
-    els.inspCopyLabel.textContent = "复制仓库链接";
+    els.inspDeepWikiBtn.href = "https://deepwiki.com/" + r.fn;
+    els.inspZreadBtn.href = "https://zread.ai/" + r.fn;
+    els.inspCopyLabel.textContent = "复制链接";
     els.inspCat.textContent = cfg.label;
     els.inspCat.style.background = cfg.bg;
     els.inspCat.style.color = cfg.color;
@@ -1254,6 +1256,13 @@
               <span class="radar-meta-muted tabular-nums" title="创建日期 ${esc(it.createdAt || "")}">${ageText} (${esc(createdShort)})${licHtml}</span>
             </div>
           </div>
+          <div class="radar-ai-bar">
+            <span class="radar-ai-label">🤖 AI 快速读懂项目</span>
+            <div class="radar-ai-links">
+              <a class="radar-ai-link" href="${esc("https://deepwiki.com/" + it.fn)}" target="_blank" rel="noopener noreferrer" title="在 DeepWiki 查看 AI 生成的架构图、文档与源码问答">📖 DeepWiki ↗</a>
+              <a class="radar-ai-link" href="${esc("https://zread.ai/" + it.fn)}" target="_blank" rel="noopener noreferrer" title="在 Zread 查看中文深度导读与社区总结">✨ Zread 中文 ↗</a>
+            </div>
+          </div>
           <div class="radar-bar-track"><div class="radar-bar-fill" style="width:${barPct.toFixed(1)}%;background:${cfg.color}"></div></div>
         </article>
       `;
@@ -1303,7 +1312,7 @@
     try { document.execCommand("copy"); } catch (_) {}
     document.body.removeChild(ta);
     els.inspCopyLabel.textContent = "已复制 ✓";
-    setTimeout(() => { els.inspCopyLabel.textContent = "复制仓库链接"; }, 1600);
+    setTimeout(() => { els.inspCopyLabel.textContent = "复制链接"; }, 1600);
   }
 
   /* ==================== EVENTS ==================== */
@@ -1418,7 +1427,7 @@
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(() => {
           els.inspCopyLabel.textContent = "已复制 ✓";
-          setTimeout(() => { els.inspCopyLabel.textContent = "复制仓库链接"; }, 1600);
+          setTimeout(() => { els.inspCopyLabel.textContent = "复制链接"; }, 1600);
         }).catch(() => fallbackCopy(url));
       } else {
         fallbackCopy(url);

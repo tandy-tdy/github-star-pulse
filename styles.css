@@ -273,11 +273,13 @@ button, input {
   color: var(--fg);
   font-size: 12px;
   cursor: pointer;
+  text-decoration: none;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .btn-outline:hover {
   background: var(--content);
+  text-decoration: none;
 }
 
 .btn-outline.is-active {
@@ -1184,6 +1186,50 @@ input[type="range"] {
 .radar-meta-muted {
   color: var(--muted);
   font-size: 11.5px;
+}
+
+.radar-ai-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-size: 11.5px;
+}
+
+.radar-ai-label {
+  color: var(--muted);
+}
+
+.radar-ai-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.radar-ai-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.radar-ai-link:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--content);
+  text-decoration: none;
 }
 
 .radar-bar-track {
